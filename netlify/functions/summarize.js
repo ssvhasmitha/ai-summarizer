@@ -1,28 +1,38 @@
 
-exports.handler = async (event) => {
-  if (event.httpMethod !== "POST") {
-    return { statusCode: 405, body: "Method not allowed" };
-  }
-
+export const handler = async (event, context) => {
   try {
-    const { text, length } = JSON.parse(event.body);
+    const { text, length } = JSON.parse(event.body || "{}");
 
-    if (!text || text.length > 30000) {
+    if (!text || !text.trim()) {
       return {
         statusCode: 400,
-        body: JSON.stringify({ error: "Enter text (maximum 30,000 characters)." })
+        body: JSON.stringify({ error: "Please enter some text." })
       };
     }
 
-    const prompt = `Summarize the following text in a ${length || "medium"} format. Include the important information and key points:\n\n${text}`;
+    const apiKey = process.env.GEMINI_API_KEY;
+
+    if (!apiKey) {
+      return {
+        statusCode: 500,
+        body: JSON.stringify({ error: "Gemini API key is missing." })
+      };
+    }
 
     const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${process.env.GEMINI_API_KEY}`,
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey
+        },
         body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }]
+          contents: [{
+            parts: [{
+              text: `Summarize the following text in ${length || "medium"} length:\n\n${text}`
+            }]
+          }]
         })
       }
     );
@@ -30,17 +40,21 @@ exports.handler = async (event) => {
     const data = await response.json();
 
     if (!response.ok) {
-      throw new Error(data.error?.message || "AI request failed");
+      return {
+        statusCode: response.status,
+        body: JSON.stringify({
+          error: data.error?.message || "Gemini API request failed."
+        })
+      };
     }
 
     return {
       statusCode: 200,
-      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        summary: data.candidates?.[0]?.content?.parts
-          ?.map(part => part.text || "").join("\n") || "No summary generated"
+        summary: data.candidates?.[0]?.content?.parts?.[0]?.text || "No summary generated."
       })
     };
+
   } catch (error) {
     return {
       statusCode: 500,
